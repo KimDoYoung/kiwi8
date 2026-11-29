@@ -32,6 +32,7 @@ class KiwoomWsClient:
             token = await self.token_manager.get_token()
 
             self._login_event.clear()
+            await self.close_socket()  # 이전 연결이 남아있으면 정리
             self.websocket = await websockets.connect(self.uri)
             self.connected = True
             logger.info("키움 웹소켓 서버와 연결을 시도 중입니다.")
@@ -59,14 +60,22 @@ class KiwoomWsClient:
 
     async def receive_messages(self):
         while self.keep_running:
+            if self.websocket is None or not self.connected:
+                # connect() 실패 등으로 소켓이 없으면 바로 반환 → 재연결 루프로
+                break
             try:
                 response = json.loads(await self.websocket.recv())
                 trnm = response.get('trnm', 'UNKNOWN')
 
                 if trnm == 'LOGIN':
                     if response.get('return_code') != 0:
-                        logger.error(f"웹소켓(실시간) 로그인 실패하였습니다. : {response.get('return_msg')}")
-                        await self.disconnect()
+                        logger.error(
+                            f"웹소켓(실시간) 로그인 실패하였습니다. "
+                            f"return_code={response.get('return_code')} return_msg={response.get('return_msg')}"
+                        )
+                        # 소켓만 닫는다. keep_running은 유지해야 재연결 시 수신 루프가 다시 동작한다.
+                        await self.close_socket()
+                        break
                     else:
                         logger.info('웹소켓(실시간) 로그인 성공하였습니다.')
                         self._login_event.set()
@@ -181,7 +190,18 @@ class KiwoomWsClient:
         await self.connect()
         await self.receive_messages()
 
+    async def close_socket(self):
+        """현재 소켓만 닫는다 (재연결 가능 상태 유지)"""
+        ws = self.websocket
+        self.connected = False
+        if ws is not None:
+            try:
+                await ws.close()
+            except Exception as e:
+                logger.debug(f'[Kiwoom WS] 소켓 close 중 오류(무시): {e}')
+
     async def disconnect(self):
+        """완전 종료 (재연결 루프 중단용)"""
         self.keep_running = False
         if self.connected and self.websocket:
             await self.websocket.close()

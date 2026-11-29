@@ -184,10 +184,13 @@ class WsManager:
                 recv_task = asyncio.create_task(self.kiwoom_ws.receive_messages())
                 logged_in = await self.kiwoom_ws.wait_login()
                 if logged_in:
-                    delay = 10
+                    delay = 10  # 로그인 성공 시에만 backoff 초기화
                     if config.KIWOOM_ACCT_NO:
                         await self.kiwoom_ws.subscribe(config.KIWOOM_ACCT_NO, '00')
                         logger.info(f"[Kiwoom WS] 계좌체결통보 구독(00): {config.KIWOOM_ACCT_NO}")
+                else:
+                    # 로그인 응답 없음/실패 → 소켓 정리 후 재연결 (recv_task는 ConnectionClosed로 종료)
+                    await self.kiwoom_ws.close_socket()
                 await recv_task
             except Exception as e:
                 logger.error(f"[Kiwoom WS] 오류: {e}")
