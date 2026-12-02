@@ -190,7 +190,11 @@ class KiwoomRestApi(StockApi):
             # HTTP 상태 코드 확인
             if response.status != 200:
                 error_text = await response.text()
-                logger.error(f"API 응답 오류 - 상태코드: {response.status}")
+                logger.error(
+                    f"API 응답 오류 - 상태코드: {response.status}, "
+                    f"api: {api_info.get('title')} {api_info.get('url')}, "
+                    f"본문: {error_text[:1000]}"
+                )
                 return KiwoomApiHelper.create_error_response(
                     error_code=f"HTTP_{response.status}",
                     error_message=f"API 응답 오류: {error_text}",

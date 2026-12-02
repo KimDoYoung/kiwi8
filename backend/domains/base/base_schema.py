@@ -25,6 +25,9 @@ class BaseRequest(BaseModel):
 
     class Config:
         use_enum_values = True
+        # 기본값(ContYn.N)에도 use_enum_values를 적용해 'N' 문자열로 저장.
+        # 없으면 헤더에 'ContYn.N'이 전송되어 키움이 1518 오류(HTTP 429)를 반환함.
+        validate_default = True
 
 
 class BaseResponse(BaseModel):
