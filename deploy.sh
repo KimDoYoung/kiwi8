@@ -84,7 +84,10 @@ sync_env() {
         info ".env.jskn 파일을 생성했습니다 (BASE_DIR=/app/data)."
     fi
 
-    # 서버로 업로드
+}
+
+# ── .env.jskn 서버 업로드 (배포 확인 후) ─────────────────────────────────────
+upload_env() {
     info ".env.jskn 파일을 $SSH_HOST 서버로 업로드합니다..."
     scp ".env.jskn" "$SSH_HOST:$REMOTE_SRC/.env.jskn"
     info "업로드 완료"
@@ -104,13 +107,7 @@ check_backend() {
 
     # 구문 검사 (syntax)
     info "Python 구문 검사 중..."
-    local fail=0
-    while IFS= read -r f; do
-        if ! uv run python -m py_compile "$f" 2>&1; then
-            fail=1
-        fi
-    done < <(find backend -name "*.py")
-    if [[ $fail -ne 0 ]]; then
+    if ! uv run python -m compileall -q backend 2>&1; then
         error "Python 구문 오류가 있습니다. 수정 후 다시 실행하세요."
         exit 1
     fi
@@ -177,8 +174,8 @@ confirm_deploy() {
     echo -e "  1. .env.local의 VERSION($VERSION)을 .env.jskn에 동기화"
     echo -e "  2. .env.jskn 파일을 $SSH_HOST 서버로 업로드 (scp)"
     echo -e "  3. $SSH_HOST 서버에서 소스 최신화 (git pull)"
-    echo -e "  4. $SSH_HOST 서버에서 기존 도커 컨테이너($SERVICE_NAME) 중지 및 제거"
-    echo -e "  5. $SSH_HOST 서버에서 새 도커 이미지 빌드 및 컨테이너 실행"
+    echo -e "  4. $SSH_HOST 서버에서 새 도커 이미지 빌드 (기존 컨테이너는 계속 실행)"
+    echo -e "  5. 빌드 성공 시 컨테이너($SERVICE_NAME) 교체"
     echo -e "  6. $SSH_HOST 서버에서 Nginx reload ($NGINX_CONTAINER)"
     echo -e "  7. 접속 URL 확인 (http://jskn.iptime.org/kiwi8/)"
     echo ""
@@ -208,6 +205,7 @@ main() {
     check_frontend_build
     sync_env
     confirm_deploy
+    upload_env
 
     info "jskn 서버에서 배포 실행 중..."
     echo ""
@@ -229,16 +227,15 @@ cd $REMOTE_SRC
 git pull
 info "git pull 완료"
 
-# 2. 기존 컨테이너 중지 & 제거
-info "기존 컨테이너 중지 및 제거..."
+# 2. 이미지 빌드 (기존 컨테이너는 계속 서비스. 실패하면 set -e로 중단되어 기존 컨테이너 유지)
+info "이미지 빌드 중 (시간이 걸립니다, 기존 컨테이너는 계속 실행)..."
 cd $DOCKER_DIR
-docker compose stop $SERVICE_NAME 2>/dev/null || true
-docker compose rm -f $SERVICE_NAME 2>/dev/null || true
-info "컨테이너 제거 완료"
+docker compose build $SERVICE_NAME
+info "이미지 빌드 완료"
 
-# 3. 이미지 빌드 & 실행
-info "이미지 빌드 및 컨테이너 실행 (시간이 걸립니다)..."
-docker compose up -d --build $SERVICE_NAME
+# 3. 새 이미지로 컨테이너 교체
+info "컨테이너 교체..."
+docker compose up -d --no-build $SERVICE_NAME
 info "컨테이너 실행 완료"
 
 # 4. Nginx reload
