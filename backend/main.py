@@ -43,7 +43,7 @@ from backend.domains.infrahub.ws_manager import ws_manager
 from backend.domains.kscheduler.k_scheduler import KScheduler
 
 logger = get_logger(__name__)
-schduler: KScheduler | None = None
+scheduler: KScheduler | None = None
 
 
 def create_app() -> FastAPI:
