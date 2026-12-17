@@ -198,3 +198,24 @@ export const numComparator = (a: unknown, b: unknown) => toNum(a) - toNum(b)
 export function exportCsv(gridRef: RefObject<AgGridReact | null>, fileName: string) {
     gridRef.current?.api?.exportDataAsCsv({ fileName })
 }
+/**
+ * 부호를 붙인 천단위 포맷. 양수는 '+', 음수는 '-', 0은 부호 없음
+ * digits를 주면 소수점 자릿수를 고정한다 (수익률 등)
+ * 예: signedFmt(1234) → '+1,234', signedFmt(-14.1, 2) → '-14.10'
+ */
+export const signedFmt = (v: unknown, digits?: number): string => {
+    const n = toNum(v)
+    if (!Number.isFinite(n)) return '-'
+    const s = Math.abs(n).toLocaleString('ko-KR', digits === undefined
+        ? { maximumFractionDigits: 2 }
+        : { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    return n > 0 ? `+${s}` : n < 0 ? `-${s}` : s
+}
+
+/**
+ * 등락에 따른 tailwind 글자색 클래스 (상승 빨강, 하락 파랑, 보합 회색)
+ */
+export const signColorClass = (v: unknown): string => {
+    const n = toNum(v)
+    return n > 0 ? 'text-red-600' : n < 0 ? 'text-blue-600' : 'text-gray-500'
+}
