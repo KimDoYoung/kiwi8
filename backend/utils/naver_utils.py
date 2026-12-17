@@ -1,153 +1,153 @@
-# naver_util.py
+# naver_utils.py
 """
-모듈 설명: 
+모듈 설명:
     - 네이버증권에서 정보를 가져온다.
+    - 2026-12 네이버증권 개편(finance.naver.com → stock.naver.com, Next.js CSR)으로
+      HTML 스크래핑이 불가능해져 JSON API 및 wisereport 페이지를 사용한다.
 주요 기능:
-    -   기능을 넣으시오
+    - get_jisu_from_naver   : KOSPI/KOSDAQ/KOSPI200 지수 (m.stock.naver.com/api/index)
+    - get_summary_from_naver: 기업개요 (navercomp.wisereport.co.kr)
+    - get_stock_info        : 종목명/기업개요/시가총액/상장주식수
+    - get_name_by_code      : 종목명
 
 작성자: 김도영
-작성일: 07
-버전: 1.0
+버전: 2.0
 """
 
 import requests
 from bs4 import BeautifulSoup
 
+_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/130.0.0.0 Safari/537.36'
+    ),
+    'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.8',
+    'Referer': 'https://stock.naver.com/',
+}
+_TIMEOUT = 10
+
+_INDEX_API = "https://m.stock.naver.com/api/index/{code}/basic"
+_STOCK_BASIC_API = "https://m.stock.naver.com/api/stock/{code}/basic"
+_STOCK_INTEGRATION_API = "https://m.stock.naver.com/api/stock/{code}/integration"
+_WISEREPORT_URL = "https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd={code}"
+
+# compareToPreviousPrice.name 값
+_FALLING = {"FALLING", "LOWER_LIMIT"}
+_RISING = {"RISING", "UPPER_LIMIT"}
+
+
+def _get_json(url: str) -> dict:
+    resp = requests.get(url, headers=_HEADERS, timeout=_TIMEOUT)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _signed(value: str, direction: str) -> str:
+    value = value.lstrip('+-')
+    if direction in _FALLING:
+        return '-' + value
+    if direction in _RISING:
+        return '+' + value
+    return value
+
 
 def get_name_by_code(code: str):
     '''주식 코드로부터 주식 이름을 가져온다.'''
-    stock_info = get_stock_info(code)
-    if stock_info['stk_name'] is not None:
-        return stock_info['stk_name']
-    else:
+    try:
+        return _get_json(_STOCK_BASIC_API.format(code=code)).get('stockName')
+    except Exception as e:
+        print(f"Error fetching stock name from Naver: {e}")
         return None
 
-def extract_index_data(soup,area_selector):
-    """각 영역(KOSPI, KOSDAQ, KOSPI200)에서 지수, 전일대비, 등락률을 추출"""
-    area = soup.select_one(area_selector)
-    if not area:
-        return None
-    
-    quot_el = area.select_one(".num_quot")
-    if not quot_el:
-        return None
 
-    nums = quot_el.find_all("span", class_=["num", "num2", "num3"])
-    
-    index_value = nums[0].get_text(strip=True)  # 지수
-    diff = nums[1].get_text(strip=True)         # 전일대비
-    change_rate = nums[2].get_text(strip=True).replace("퍼센트", "").replace("%", "")  # 등락률
-    
-    # 클래스(up/dn)를 확인하여 부호 부여
-    if "dn" in quot_el.get("class", []):
-        if not diff.startswith("-"):
-            diff = "-" + diff
-        if not change_rate.startswith("-"):
-            change_rate = "-" + change_rate
-    elif "up" in quot_el.get("class", []):
-        if not diff.startswith("+"):
-            diff = "+" + diff
-        if not change_rate.startswith("+"):
-            change_rate = "+" + change_rate
-
+def _fetch_index(code: str):
+    """지수, 전일대비, 등락률을 추출 (부호 포함 문자열)"""
+    try:
+        d = _get_json(_INDEX_API.format(code=code))
+    except Exception as e:
+        print(f"Error fetching index {code} from Naver: {e}")
+        return None
+    direction = (d.get('compareToPreviousPrice') or {}).get('name', '')
     return {
-        "index": index_value,
-        "diff": diff,
-        "rate": change_rate
+        "index": d.get('closePrice', ''),
+        "diff": _signed(d.get('compareToPreviousClosePrice', ''), direction),
+        "rate": _signed(d.get('fluctuationsRatio', ''), direction),
     }
+
 
 def get_jisu_from_naver():
     '''네이버에서 지수를 가져온다.'''
-    page = requests.get("https://finance.naver.com/")
-    soup = BeautifulSoup(page.text, 'html.parser')
-    kospi_data = extract_index_data(soup, ".kospi_area")
-    kosdaq_data = extract_index_data(soup, ".kosdaq_area")
-    kospi_200 = extract_index_data(soup, ".kospi200_area")
     return {
-        "KOSPI": kospi_data,
-        "KOSDAQ": kosdaq_data,
-        "KOSPI200": kospi_200
+        "KOSPI": _fetch_index("KOSPI"),
+        "KOSDAQ": _fetch_index("KOSDAQ"),
+        "KOSPI200": _fetch_index("KPI200"),
     }
 
+
+def _fetch_wisereport(stk_code: str) -> dict:
+    """wisereport 기업현황 페이지에서 기업개요, 발행주식수, 시가총액을 추출"""
+    result = {'company_summary': '', 'num_of_shares': '', 'market_cap': ''}
+    resp = requests.get(_WISEREPORT_URL.format(code=stk_code), headers=_HEADERS, timeout=_TIMEOUT)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, 'html.parser')
+
+    items = [li.get_text(strip=True) for li in soup.select('.cmp_comment li')]
+    result['company_summary'] = "\n".join(t for t in items if t)
+
+    for th in soup.select('#cTB11 th'):
+        label = th.get_text(strip=True)
+        td = th.find_next('td')
+        if not td:
+            continue
+        value = ' '.join(td.get_text(' ', strip=True).split())
+        if label.startswith('발행주식수'):
+            # "5,846,278,608주 / 77.97%" → "5,846,278,608"
+            result['num_of_shares'] = value.split('/')[0].strip().rstrip('주').strip()
+        elif label == '시가총액':
+            result['market_cap'] = value
+    return result
+
+
 def get_summary_from_naver(stk_code: str):
-    '''주식 코드로부터 주식 요약 정보를 가져온다.'''
+    '''주식 코드로부터 주식 요약 정보(기업개요)를 가져온다.'''
     try:
-        page = requests.get(f"https://finance.naver.com/item/main.nhn?code={stk_code}")
-        soup = BeautifulSoup(page.text, 'html.parser')
-        
-        # 기업개요: summary_info 클래스 내부의 모든 <p> 태그를 찾음
-        summary_info = soup.find('div', class_='summary_info')
-        if not summary_info:
-            return ""
-            
-        paragraphs = summary_info.find_all('p')
-        if not paragraphs:
-            return ""
-        
-        # <p> 태그 내용을 줄바꿈과 함께 합침
-        company_summary = "\n".join(p.get_text(strip=True) for p in paragraphs)
-        return company_summary
+        return _fetch_wisereport(stk_code)['company_summary']
     except Exception as e:
         print(f"Error fetching summary from Naver: {e}")
         return ""
 
 
 def get_stock_info(stk_code: str):
-    '''주식 코드로부터 주식 정보를 가져온다.'''
+    '''주식 코드로부터 주식 정보를 가져온다.
+
+    market_cap_rank 는 개편 후 제공처가 없어 항상 "" 이다.
+    '''
+    stock_info = {
+        'stk_code': stk_code,
+        'stk_name': None,
+        'company_summary': "",
+        'market_cap': "",
+        'market_cap_rank': "",
+        'num_of_shares': "",
+    }
     try:
-        page = requests.get(f"https://finance.naver.com/item/main.nhn?code={stk_code}")
-        soup = BeautifulSoup(page.text, 'html.parser')
-        
-        div_class_name = 'wrap_company'
-        stk_name_tag = soup.select_one(f'div.{div_class_name} h2 a')
-        stk_name = stk_name_tag.text if stk_name_tag else None
-
-        # 기업개요
-        summary_info = soup.find('div', class_='summary_info')
-        company_summary = ""
-        if summary_info:
-            paragraphs = summary_info.find_all('p')
-            company_summary = "\n".join(p.get_text(strip=True) for p in paragraphs)
-
-        # 필요한 div 컨테이너
-        container_div = soup.find('div', id='tab_con1', class_='tab_con1')
-        
-        market_cap = ""
-        market_cap_rank = ""
-        num_of_shares = ""
-        
-        if container_div:
-            # 시가총액
-            mc_th = container_div.find('th', string='시가총액')
-            if mc_th:
-                market_cap = mc_th.find_next('td').get_text(separator='').strip()
-
-            # 시가총액순위
-            mcr_a = container_div.find('a', string='시가총액순위')
-            if mcr_a:
-                market_cap_rank = mcr_a.find_next('td').get_text(separator='').strip()
-
-            # 상장주식수
-            nos_th = container_div.find('th', string='상장주식수')
-            if nos_th:
-                num_of_shares = nos_th.find_next('td').get_text(separator='').strip()
-
-        stock_info = {
-            'stk_code': stk_code,
-            'stk_name': stk_name,
-            'company_summary': company_summary,
-            'market_cap': market_cap,
-            'market_cap_rank': market_cap_rank,
-            'num_of_shares': num_of_shares,
-        }
-        return stock_info
+        integ = _get_json(_STOCK_INTEGRATION_API.format(code=stk_code))
+        stock_info['stk_name'] = integ.get('stockName')
+        for info in integ.get('totalInfos', []):
+            if info.get('code') == 'marketValue':
+                stock_info['market_cap'] = info.get('value', '')
     except Exception as e:
         print(f"Error fetching stock info from Naver: {e}")
-        return {
-            'stk_code': stk_code,
-            'stk_name': None,
-            'company_summary': "",
-            'market_cap': "",
-            'market_cap_rank': "",
-            'num_of_shares': "",
-        }
+
+    try:
+        wr = _fetch_wisereport(stk_code)
+        stock_info['company_summary'] = wr['company_summary']
+        stock_info['num_of_shares'] = wr['num_of_shares']
+        if not stock_info['market_cap']:
+            stock_info['market_cap'] = wr['market_cap']
+    except Exception as e:
+        print(f"Error fetching wisereport info: {e}")
+
+    return stock_info
