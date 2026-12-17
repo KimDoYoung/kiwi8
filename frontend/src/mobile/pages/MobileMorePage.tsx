@@ -6,6 +6,7 @@
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import { LogOut, Monitor, UserRound } from 'lucide-react'
 import api from '@/lib/api'
 import { useAuthStore } from '@/store/authStore'
@@ -13,6 +14,7 @@ import BottomSheet from '@/mobile/components/BottomSheet'
 
 export default function MobileMorePage() {
   const { username, logout } = useAuthStore()
+  const navigate = useNavigate()
   const [confirmOpen, setConfirmOpen] = useState(false)
   // TopBar와 같은 queryKey → 캐시 공유
   const { data: health } = useQuery({
@@ -25,6 +27,8 @@ export default function MobileMorePage() {
     try {
       await api.get('/logout')
     } finally {
+      // 다시 로그인하면 현재 URL로 돌아오므로, 로그아웃 전에 홈으로 옮겨 둔다
+      navigate('/', { replace: true })
       logout()
     }
   }

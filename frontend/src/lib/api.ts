@@ -12,8 +12,13 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config
     
+    // 로그인/로그아웃 요청의 401은 인증 실패 그 자체이므로 토큰 갱신을 시도하지 않는다
+    // (갱신을 시도하면 'Refresh token missing' 오류가 원래 메시지를 덮어쓴다)
+    const url: string = originalRequest?.url ?? ''
+    const isAuthRequest = url === '/login' || url === '/logout'
+
     // 401 오류이고 아직 재시도하지 않은 요청인 경우
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest) {
       originalRequest._retry = true
       
       try {
