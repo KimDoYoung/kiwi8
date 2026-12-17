@@ -67,6 +67,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 메뉴 및 layout
 
 - docs/메뉴체계-설계.md 을 참조
+- 모바일 웹(/kiwi8/m)·PWA는 docs/모바일-설계.md 을 참조
 
 
 ## 유틸리티
