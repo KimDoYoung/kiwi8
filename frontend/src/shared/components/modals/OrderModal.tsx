@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import * as z from 'zod'
 import {
   Dialog,
   DialogContent,
@@ -16,48 +15,10 @@ import {
   ToggleGroupItem,
 } from '@/shared/components/ui/toggle-group'
 import { useModalStore } from '@/store/modalStore'
-import { getMarketStatus, sendOrder } from '@/services/stockService'
+import { getMarketStatus } from '@/services/stockService'
+import { orderSchema, placeOrder, fetchCash, fetchCurrentPrice, calcMaxQty, BUY_FEE_RATE, type OrderFormValues } from '@/services/orderService'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, AlertCircle, CheckCircle2, XIcon } from 'lucide-react'
-import api from '@/lib/api'
-
-const BUY_FEE_RATE = 0.00015
-
-async function fetchCash(broker: string): Promise<number> {
-  const res = await api.get('/api/v1/stkcompany/cash', { params: { broker } })
-  return res.data.cash ?? 0
-}
-
-async function fetchCurrentPrice(stk_cd: string): Promise<number> {
-  const res = await api.get('/api/v1/stkcompany/price', { params: { stk_cd } })
-  return res.data.price ?? 0
-}
-
-function extractOrderNo(broker: string, data: unknown): string {
-  if (!data || typeof data !== 'object') return '-'
-  const d = data as Record<string, unknown>
-  if (broker === 'kiwoom') return String(d['주문번호'] ?? '-')
-  if (broker === 'kis') {
-    const out = d['output']
-    const item = Array.isArray(out) ? out[0] : out
-    return item ? String((item as Record<string, unknown>)['ODNO'] ?? '-') : '-'
-  }
-  if (broker === 'ls') {
-    const b2 = d['CSPAT00601OutBlock2'] as Record<string, unknown> | undefined
-    return String(b2?.['주문번호'] ?? '-')
-  }
-  return '-'
-}
-
-const orderSchema = z.object({
-  market: z.enum(['KRX', 'NXT']),
-  pdno: z.string().min(1, '종목번호를 입력해주세요'),
-  pdnm: z.string().min(1, '종목명을 입력해주세요'),
-  qty: z.number().min(1, '수량을 입력해주세요'),
-  price: z.number().min(0, '가격을 입력해주세요 (0은 시장가)'),
-})
-
-type OrderFormValues = z.infer<typeof orderSchema>
 
 export default function OrderModal() {
   const { isOrderModalOpen, closeOrderModal, orderInitialData } = useModalStore()
@@ -134,65 +95,15 @@ export default function OrderModal() {
   const onSubmit = async (values: OrderFormValues, type: 'buy' | 'sell') => {
     setLoadingType(type)
     setMessage(null)
-    
     try {
-      let api_id = ''
-      let payload: Record<string, unknown> = {}
-
-      if (broker === 'kis') {
-        api_id = type === 'buy' ? 'TTTC0012U' : 'TTTC0011U'
-        payload = {
-          CANO: '', // 백엔드에서 설정됨
-          ACNT_PRDT_CD: '', // 백엔드에서 설정됨
-          PDNO: values.pdno,
-          ORD_DVSN: values.price === 0 ? '01' : '00', // 01: 시장가, 00: 지정가
-          ORD_QTY: values.qty.toString(),
-          ORD_UNPR: values.price.toString(),
-          EXCG_ID_DVSN_CD: values.market,
-        }
-      } else if (broker === 'kiwoom') {
-        api_id = type === 'buy' ? 'kt10000' : 'kt10001'
-        payload = {
-          dmst_stex_tp: values.market,
-          stk_cd: values.pdno,
-          ord_qty: values.qty.toString(),
-          ord_uv: values.price.toString(),
-          trde_tp: values.price === 0 ? '3' : '0', // 키움: 0:보통, 3:시장가
-        }
-      } else if (broker === 'ls') {
-        api_id = 'CSPAT00601'
-        payload = {
-          IsuNo: values.pdno,
-          OrdQty: values.qty,
-          OrdPrc: values.price,
-          BnsTpCode: type === 'buy' ? '2' : '1', // 1:매도, 2:매수
-          OrdprcPtnCode: values.price === 0 ? '03' : '00', // 00:지정가, 03:시장가
-          MgntrnCode: '000',
-          LoanDt: '',
-          OrdCndiTpCode: '0',
-          MbrNo: values.market,
-        }
-      }
-
-      const res = await sendOrder({
-        broker,
-        api_id,
-        payload
-      })
-
-      const isLsCompletion = !res.success && broker === 'ls' && res.error_message?.includes('완료되었습니다')
-      if (res.success || isLsCompletion) {
-        const ordNo = extractOrderNo(broker, res.data)
-        const label = type === 'buy' ? '매수' : '매도'
-        showMessage(`${label} 접수 완료 | 주문번호: ${ordNo}`, 'success', false)
+      const r = await placeOrder(broker, type, values)
+      if (r.ok) {
+        showMessage(r.message, 'success', false)
         setHasOrdered(true)
         setConfirmed(false)
       } else {
-        showMessage(res.error_message || '주문 실패', 'error')
+        showMessage(r.message, 'error')
       }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error)
-      showMessage('주문 중 오류 발생: ' + errorMessage, 'error')
     } finally {
       setLoadingType(null)
     }
@@ -201,11 +112,8 @@ export default function OrderModal() {
   const isMarketClosed = marketStatus?.is_open === false || marketStatus?.trade_market === null
 
   const fillMaxQty = () => {
-    const price = form.getValues('price') || livePrice || 0
-    if (!price || !cash) return
-    const budget = Math.floor(cash / (1 + BUY_FEE_RATE))
-    const qty = Math.max(1, Math.floor(budget / price) - 2)
-    form.setValue('qty', qty)
+    const qty = calcMaxQty(cash, form.getValues('price') || livePrice || 0)
+    if (qty) form.setValue('qty', qty)
   }
 
   return (
