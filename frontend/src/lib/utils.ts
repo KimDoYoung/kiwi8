@@ -219,3 +219,16 @@ export const signColorClass = (v: unknown): string => {
     const n = toNum(v)
     return n > 0 ? 'text-red-600' : n < 0 ? 'text-blue-600' : 'text-gray-500'
 }
+
+/**
+ * 억 단위 금액을 '조/억'으로 표시
+ * 예: formatEok(10482378) → '1,048조 2,378억', formatEok(5300) → '5,300억'
+ */
+export const formatEok = (v: unknown): string => {
+    const n = Math.round(Math.abs(toNum(v)))
+    if (!n) return '-'
+    const jo = Math.floor(n / 10000)
+    const eok = n % 10000
+    if (!jo) return `${eok.toLocaleString('ko-KR')}억`
+    return eok ? `${jo.toLocaleString('ko-KR')}조 ${eok.toLocaleString('ko-KR')}억` : `${jo.toLocaleString('ko-KR')}조`
+}
