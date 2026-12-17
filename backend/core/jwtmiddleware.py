@@ -24,7 +24,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         root = request.scope.get('root_path', '')
 
         # 토큰이 필요 없는 URL 경로 정의
-        STATIC_PATHS = ['/public', '/favicon.ico', '/assets', '/files', '/images']
+        STATIC_PATHS = [
+            '/public', '/favicon.ico', '/assets', '/files', '/images',
+            # PWA: 브라우저는 manifest·아이콘을 쿠키 없이 요청한다
+            '/manifest.webmanifest', '/icon-', '/apple-touch-icon',
+        ]
 
         # root_path를 제거한 실제 경로로 비교
         path = request.url.path
@@ -36,7 +40,11 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             return response
 
-        if path in OPEN_PATHS or any(path.startswith(p) for p in STATIC_PATHS):
+        # 모바일 화면(/m, /m/...)은 SPA index.html만 내려준다. 로그인은 React 앱이 처리하고 API는 그대로 보호된다.
+        # (여기서 /login 으로 리다이렉트하면 데스크톱 화면으로 빠져 설치 앱이 모바일로 시작하지 못한다)
+        is_mobile_page = path == '/m' or path.startswith('/m/')
+
+        if path in OPEN_PATHS or is_mobile_page or any(path.startswith(p) for p in STATIC_PATHS):
             response = await call_next(request)
             return response
 
